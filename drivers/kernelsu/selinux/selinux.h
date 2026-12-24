@@ -67,4 +67,11 @@ void escape_to_root_for_adb_root();
 
 extern u32 ksu_file_sid;
 
+#ifdef CONFIG_KSU_SUSFS
+extern u32 susfs_zygote_sid;
+extern u32 susfs_zygote_next_sid;
+bool susfs_is_sid_equal(const struct cred *cred, u32 sid);
+bool susfs_is_current_ksu_domain(void);
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 #endif

@@ -25,6 +25,43 @@ static u32 cached_adbd_sid __read_mostly = 0;
 static u32 cached_init_sid __read_mostly = 0;
 u32 ksu_file_sid __read_mostly = 0;
 
+#ifdef CONFIG_KSU_SUSFS
+/* Read by fs/susfs.c, security/selinux/avc.c and the setuid hook */
+u32 susfs_ksu_sid __read_mostly = 0;
+u32 susfs_priv_app_sid __read_mostly = 0;
+u32 susfs_zygote_sid __read_mostly = 0;
+u32 susfs_zygote_next_sid __read_mostly = 0;
+
+static void susfs_set_sid(const char *context, u32 *sid)
+{
+    if (security_secctx_to_secid(context, strlen(context), sid)) {
+        /* e.g. zygote_next does not exist before Android 17 */
+        pr_info("susfs: no sid for %s\n", context);
+        *sid = 0;
+    }
+}
+
+static void susfs_set_batch_sid(void)
+{
+    susfs_set_sid(KERNEL_SU_CONTEXT, &susfs_ksu_sid);
+    susfs_set_sid("u:r:priv_app:s0:c512,c768", &susfs_priv_app_sid);
+    susfs_set_sid(ZYGOTE_CONTEXT, &susfs_zygote_sid);
+    susfs_set_sid("u:r:zygote_next:s0", &susfs_zygote_next_sid);
+}
+
+bool susfs_is_sid_equal(const struct cred *cred, u32 sid)
+{
+    const struct task_security_struct *tsec = selinux_cred(cred);
+
+    return tsec && sid && tsec->sid == sid;
+}
+
+bool susfs_is_current_ksu_domain(void)
+{
+    return susfs_ksu_sid && unlikely(current_sid() == susfs_ksu_sid);
+}
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 static int transive_to_domain(const char *domain, struct cred *cred, bool clear_exec_sid)
 {
     struct task_security_struct *tsec;
@@ -208,6 +245,9 @@ void cache_sid(void)
     } else {
         pr_info("Cached ksu_file SID: %u\n", ksu_file_sid);
     }
+#ifdef CONFIG_KSU_SUSFS
+    susfs_set_batch_sid();
+#endif
 }
 
 /*
