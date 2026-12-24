@@ -86,6 +86,13 @@ $(info -- KernelSU-Next Git repo detected at: $(GIT_ROOT))
 endif
 endif
 
+# Built in-tree there is no KernelSU git repo to count commits in. Report the
+# version of the manager release this driver pairs with (v3.4.2, UAPI 5).
+KSU_GIT_VERSION := 3025
+KSU_GIT_TAG := v3.4.2-legacy
+KSU_GIT_VERSION_VALID := 1
+KSU_VERSION_OVERRIDE := 33355
+
 # Calculate version if git version is available
 ifdef KSU_GIT_VERSION_VALID
 $(eval KSU_VERSION=$(shell expr 30000 + $(KSU_GIT_VERSION) + 289))
