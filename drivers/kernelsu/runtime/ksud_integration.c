@@ -615,6 +615,11 @@ static void ksu_apply_init_rc_proxy(struct file *file)
     }
     // replace the file_operations
     file->f_op = &fops_proxy;
+
+#ifdef CONFIG_KSU_SUSFS
+    // init.rc is proxied now, the fs/read_write.c and fs/stat.c calls can stop
+    stop_init_rc_hook();
+#endif
 }
 
 void ksu_handle_sys_read(unsigned int fd)

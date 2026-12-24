@@ -36,6 +36,12 @@
 #include "policy/app_profile.h"
 #include "selinux/selinux.h"
 #include "sulog/event.h"
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/fs_struct.h>
+#include <linux/susfs_def.h>
+#include "feature/adb_root.h"
+#include "supercall/supercall.h"
+#endif // #ifdef CONFIG_KSU_SUSFS
 
 #define SU_PATH "/system/bin/su"
 #define SH_PATH "/system/bin/sh"
@@ -244,6 +250,115 @@ long ksu_handle_execveat_sucompat_user(const char __user **filename_user, int or
 			true, regs);
 }
 
+#ifdef CONFIG_KSU_SUSFS
+/*
+ * The exec call site in fs/exec.c runs in process context for every exec of a
+ * process that may still use su. This does what the syscall hooks do in the
+ * other hook modes: handle init's children, then redirect su to ksud.
+ */
+static void ksu_handle_init_exec(const char *path,
+				 struct user_arg_ptr *envp)
+{
+	if (unlikely(!strcmp(path, KSUD_PATH))) {
+		pr_info("escape to root for init executing ksud: %d\n",
+			current->pid);
+		escape_to_root_for_init();
+		return;
+	}
+
+	/* Only zygote and adbd spawn processes that may ask for su */
+	if (likely(!strstr(path, "/app_process") && !strstr(path, "/adbd") &&
+		   !strstr(path, "/stub_zygote"))) {
+		susfs_set_current_proc_no_su();
+		return;
+	}
+
+#ifdef CONFIG_COMPAT
+	if (envp->is_compat)
+		return;
+#endif
+	if (ksu_adb_root_handle_init_exec(path, &envp->ptr.native))
+		pr_err("adb root failed\n");
+}
+
+/* Returns 0 if this exec was turned into a su session */
+int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+				 void *argv_ptr, void *envp_ptr, int *flags)
+{
+	struct user_arg_ptr *argv = argv_ptr;
+	const char __user *const __user *argv_user = NULL;
+	struct ksu_sulog_pending_event *pending;
+	struct filename *filename;
+	struct file *ksud;
+	const char *target = KSUD_PATH;
+	int ret;
+
+	BUILD_BUG_ON(sizeof(KSUD_PATH) > sizeof(SU_PATH));
+	BUILD_BUG_ON(sizeof(SH_PATH) > sizeof(SU_PATH));
+
+	if (unlikely(!filename_ptr))
+		return -EINVAL;
+
+	filename = *filename_ptr;
+	if (IS_ERR_OR_NULL(filename))
+		return -EINVAL;
+
+	if (current->pid != 1 && is_init(current_cred())) {
+		ksu_handle_init_exec(filename->name, envp_ptr);
+		return -EINVAL;
+	}
+
+	if (!ksu_su_compat_enabled)
+		return -EINVAL;
+
+	if (!ksu_is_allow_uid_for_current(current_uid().val))
+		return -EINVAL;
+
+	if (likely(strcmp(filename->name, SU_PATH)))
+		return -EINVAL;
+
+	/* /system/bin/su inside a chroot is not ours to redirect */
+	if (current_chrooted()) {
+		pr_warn("su from a chroot is not allowed\n");
+		return -EINVAL;
+	}
+
+#ifdef CONFIG_COMPAT
+	if (!argv->is_compat)
+#endif
+		argv_user = argv->ptr.native;
+	pending = ksu_sulog_capture_sucompat(filename->uptr, argv_user,
+					     GFP_KERNEL);
+
+	ret = escape_with_root_profile();
+	if (ret) {
+		pr_err("escape_with_root_profile failed: %d\n", ret);
+		ksu_sulog_emit_pending(pending, ret, GFP_KERNEL);
+		return -EINVAL;
+	}
+
+	/* Until the manager installs ksud, hand out a plain root shell */
+	ksud = ksu_filp_open_compat(KSUD_PATH, O_RDONLY, 0);
+	if (IS_ERR(ksud)) {
+		pr_warn("ksud is not accessible, falling back to sh\n");
+		target = SH_PATH;
+	} else {
+		filp_close(ksud, NULL);
+	}
+
+	memcpy((void *)filename->name, target, strlen(target) + 1);
+	ksu_sulog_emit_pending(pending, 0, GFP_KERNEL);
+
+	return 0;
+}
+
+void ksu_handle_post_execveat_sucompat(int retval)
+{
+	/* Scoped driver access for ksud, only once it really is running */
+	if (retval >= 0 && ksu_install_su_fd() < 0)
+		pr_warn("install su session fd failed\n");
+}
+#else
 int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
 				 void *__never_use_argv, void *__never_use_envp,
 				 int *__never_use_flags)
@@ -281,6 +396,7 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
 
 	return 0;
 }
+#endif // #ifdef CONFIG_KSU_SUSFS
 
 // sucompat: permitted process can execute 'su' to gain root access.
 void __init ksu_sucompat_init()

@@ -156,6 +156,33 @@ out_release_env_p:
     return ret;
 }
 
+#ifdef CONFIG_KSU_SUSFS
+/* Same as below, for the fs/exec.c call site which has the path in kernel space */
+long ksu_adb_root_handle_init_exec(const char *filename,
+				   const char __user *const __user **envp)
+{
+    size_t len = strlen(filename);
+    long ret;
+
+    if (!static_branch_unlikely(&ksu_adb_root))
+        return 0;
+
+    if (len < 5 || strcmp(filename + len - 5, "/adbd"))
+        return 0;
+
+    if (is_libadbroot_ok() != 1)
+        return 0;
+
+    ret = setup_ld_preload(current_pt_regs(), (unsigned long *)envp);
+    if (ret)
+        return ret;
+
+    pr_info("escape to root for adb\n");
+    escape_to_root_for_adb_root();
+    return 0;
+}
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 static long do_ksu_adb_root_handle_execve(const char __user *filename_user,
 					  struct pt_regs *regs,
 					  unsigned long *envp_p)

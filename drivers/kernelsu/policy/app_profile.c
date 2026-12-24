@@ -222,6 +222,14 @@ int escape_with_root_profile(void)
         memcpy(&cred->cap_ambient, &profile->capabilities.effective, sizeof(cred->cap_ambient));
     }
 
+#ifdef CONFIG_KSU_SUSFS
+    /*
+     * fs/exec.c swaps su for ksud after the escalation, so even a restricted
+     * profile must be able to reach /data/adb/ksud. Dropped again by exec.
+     */
+    cap_raise(cred->cap_effective, CAP_DAC_READ_SEARCH);
+#endif
+
     setup_groups(profile, cred);
     setup_selinux(profile->selinux_domain, cred);
 

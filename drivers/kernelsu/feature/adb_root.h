@@ -5,6 +5,11 @@
 long ksu_adb_root_handle_execve(struct pt_regs *regs);
 long ksu_adb_root_handle_execveat(struct pt_regs *regs);
 
+#ifdef CONFIG_KSU_SUSFS
+long ksu_adb_root_handle_init_exec(const char *filename,
+				   const char __user *const __user **envp);
+#endif
+
 void ksu_adb_root_init(void);
 
 void ksu_adb_root_exit(void);
