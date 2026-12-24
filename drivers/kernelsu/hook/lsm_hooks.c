@@ -110,6 +110,12 @@ static int ksu_task_fix_setuid(struct cred *new, const struct cred *old,
 {
 	kuid_t new_uid = new->uid;
 
+#ifdef CONFIG_KSU_SUSFS
+	/* zygote specializes with setresuid(), ignore the other uid syscalls */
+	if (flags != LSM_SETID_RES)
+		return 0;
+#endif
+
 	return ksu_handle_setresuid(old->uid.val, new_uid.val);
 }
 

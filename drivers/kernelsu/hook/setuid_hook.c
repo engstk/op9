@@ -72,6 +72,7 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
     }
 
     if (unlikely(is_uid_manager(new_uid))) {
+        susfs_clear_current_proc_no_su();
         disable_seccomp();
         pr_info("install fd for manager: %d\n", new_uid);
         ksu_install_fd();
@@ -84,6 +85,8 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
     }
 
     if (ksu_is_allow_uid_for_current(new_uid)) {
+        /* zygote may carry the mark already, do not let the app inherit it */
+        susfs_clear_current_proc_no_su();
         disable_seccomp();
         return 0;
     }
